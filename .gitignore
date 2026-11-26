@@ -1,0 +1,6 @@
+# Tài liệu gốc tải về của các thành viên: không đưa lên repo
+_nguon-ktv/
+# Bản gộp một file, sinh ra từ web/
+dist/
+# Ban sao sach de upload tren web
+github-upload/

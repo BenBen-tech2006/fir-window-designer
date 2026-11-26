@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Kiểm thử module FIR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font:14px/1.5 system-ui,sans-serif;margin:24px;background:#fff;color:#111}
+  @media (prefers-color-scheme:dark){body{background:#14161a;color:#e8e8e8}}
+  table{border-collapse:collapse;margin:12px 0}
+  td,th{border:1px solid #8886;padding:3px 8px;text-align:right}
+  td:first-child,td:nth-child(2){text-align:left}
+  .ok{color:#0a7d3b;font-weight:600}.bad{color:#c62828;font-weight:600}
+  h1{font-size:20px}
+</style>
+</head>
+<body>
+<h1>Kiểm thử module windows.js / fir.js / response.js / export.js</h1>
+<p>Đối chiếu với bảng kết quả tham chiếu Python trong <em>Thực nghiệm FIR.docx</em> (N=51, fs=10000, fc=2000, f1=1000, f2=3000, β=8.6, nfft=16384).</p>
+<div id="summary"></div>
+<div id="out"></div>
+<script src="windows.js"></script>
+<script src="fir.js"></script>
+<script src="response.js"></script>
+<script src="export.js"></script>
+<script>
+(function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const rows = [];
+  const check = (name, cond, detail) => { cond ? pass++ : fail++; rows.push([name, cond, detail || '']); };
+
+  // [loại, cửa sổ, Rp, As, Δf, trạng thái]  — trích từ "Thực nghiệm FIR.docx" (3 chữ số thập phân)
+  const REF = [
+    ['LPF','rectangular',0.766,26.385,201.721,'FAIL'],['LPF','hamming',0.029,53.659,473.022,'PASS'],
+    ['LPF','hann',0.071,43.947,490.723,'PASS'],['LPF','blackman',0.110,38.135,632.935,'FAIL'],
+    ['LPF','kaiser',0.109,38.083,633.240,'FAIL'],
+    ['HPF','rectangular',0.704,25.333,201.721,'FAIL'],['HPF','hamming',0.029,50.304,470.276,'PASS'],
+    ['HPF','hann',0.071,44.071,490.723,'PASS'],['HPF','blackman',0.110,38.123,632.935,'FAIL'],
+    ['HPF','kaiser',0.109,38.094,632.935,'FAIL'],
+    ['BPF','rectangular',0.854,26.296,428.772,'FAIL'],['BPF','hamming',0.034,53.307,949.707,'PASS'],
+    ['BPF','hann',0.073,43.851,980.225,'PASS'],['BPF','blackman',0.110,38.139,1265.564,'FAIL'],
+    ['BPF','kaiser',0.110,38.091,1265.869,'FAIL'],
+  ];
+  const P = { N: 51, fs: 10000, fc: 2000, f1: 1000, f2: 3000, beta: 8.6 };
+  let maxErr = 0;
+  REF.forEach(([type, win, rp, as, tw, st]) => {
+    try {
+      const h = FIRDesign.design({ ...P, type, window: win });
+      const r = FIRResponse.analyze(h, type, { ...P, nfft: 16384 });
+      const e = Math.max(Math.abs(r.rippleDb - rp), Math.abs(r.attenuationDb - as), Math.abs(r.transitionHz - tw));
+      maxErr = Math.max(maxErr, e);
+      check('15 tổ hợp: ' + type + ' / ' + win,
+        e < 0.0015 && r.status === st && h.length === 51,
+        'Rp=' + r.rippleDb.toFixed(3) + ' As=' + r.attenuationDb.toFixed(3) + ' Δf=' + r.transitionHz.toFixed(3) +
+        ' ' + r.status + ' | sai lệch lớn nhất ' + e.toExponential(2));
+    } catch (err) { check('15 tổ hợp: ' + type + ' / ' + win, false, String(err)); }
+  });
+
+  // --- Cửa sổ
+  const N = 51;
+  FIRWindows.WINDOW_NAMES.forEach((w) => {
+    const v = FIRWindows.getWindow(w, N, 8.6);
+    const sym = v.every((x, i) => Math.abs(x - v[N - 1 - i]) < 1e-12);
+    check('Cửa sổ ' + w + ': dài 51, hữu hạn, đối xứng', v.length === N && v.every(Number.isFinite) && sym);
+  });
+  check('Kaiser β=0 là cửa sổ chữ nhật', FIRWindows.getWindow('kaiser', 51, 0).every((x) => Math.abs(x - 1) < 1e-12));
+  check('Kaiser β=5 ≠ β=8.6', Math.abs(FIRWindows.getWindow('kaiser', 51, 5)[5] - FIRWindows.getWindow('kaiser', 51, 8.6)[5]) > 1e-3);
+  check('Hann hai đầu = 0, Hamming hai đầu = 0.08',
+    Math.abs(FIRWindows.getWindow('hann', 51)[0]) < 1e-12 && Math.abs(FIRWindows.getWindow('hamming', 51)[0] - 0.08) < 1e-12);
+  check('Bessel I0(1)=1.2660658777520084', Math.abs(FIRWindows.besselI0(1) - 1.2660658777520084) < 1e-14);
+
+  // --- Chuẩn hóa độ lợi
+  const gdb = (h, f, fs) => { let re = 0, im = 0; h.forEach((v, n) => { re += v * Math.cos(2*Math.PI*f/fs*n); im -= v * Math.sin(2*Math.PI*f/fs*n); }); return Math.hypot(re, im); };
+  check('LPF: độ lợi DC = 1', Math.abs(gdb(FIRDesign.design({ ...P, type: 'LPF', window: 'hamming' }), 0, P.fs) - 1) < 1e-12);
+  check('HPF: độ lợi Nyquist = 1', Math.abs(gdb(FIRDesign.design({ ...P, type: 'HPF', window: 'hamming' }), P.fs/2, P.fs) - 1) < 1e-12);
+  check('BPF: độ lợi tại f0 = 1', Math.abs(gdb(FIRDesign.design({ ...P, type: 'BPF', window: 'hamming' }), 2000, P.fs) - 1) < 1e-12);
+  const hs = FIRDesign.design({ ...P, type: 'LPF', window: 'hamming' });
+  check('Pha tuyến tính: h[n] = h[N-1-n]', hs.every((x, i) => Math.abs(x - hs[50 - i]) < 1e-13));
+
+  // --- Đầu vào sai (TC-ERR-01..07 + một số ca của UI)
+  const errCases = [
+    ['N chẵn (50)', { N: 50 }], ['N=1', { N: 1 }], ['N=2', { N: 2 }], ['N không nguyên (51.5)', { N: 51.5 }],
+    ['fs=0', { fs: 0 }], ['fs<0', { fs: -1 }], ['fs=NaN', { fs: NaN }],
+    ['fc=0', { fc: 0 }], ['fc=fs/2', { fc: 5000 }], ['fc>fs/2', { fc: 6000 }], ['fc=NaN', { fc: NaN }],
+    ['cửa sổ lạ', { window: 'unknown' }], ['β<0 (Kaiser)', { window: 'kaiser', beta: -1 }], ['β=Infinity (Kaiser)', { window: 'kaiser', beta: Infinity }],
+    ['N quá lớn (3001)', { N: 3001 }],
+  ];
+  errCases.forEach(([name, ov]) => {
+    let threw = false;
+    try { FIRDesign.design({ ...P, type: 'LPF', window: 'hamming', ...ov }); } catch (e) { threw = true; }
+    check('Từ chối: ' + name, threw);
+  });
+  [['BPF f1≥f2', { f1: 3000, f2: 1000 }], ['BPF f1=f2', { f1: 2000, f2: 2000 }], ['BPF f2≥fs/2', { f2: 5000 }], ['BPF f1=0', { f1: 0 }]].forEach(([name, ov]) => {
+    let threw = false;
+    try { FIRDesign.design({ ...P, type: 'BPF', window: 'hamming', ...ov }); } catch (e) { threw = true; }
+    check('Từ chối: ' + name, threw);
+  });
+  check('validate() trả về mảng rỗng khi hợp lệ', FIRDesign.validate({ ...P, type: 'BPF', window: 'kaiser' }).length === 0);
+  check('β không bắt buộc với cửa sổ khác Kaiser', FIRDesign.validate({ ...P, type: 'LPF', window: 'hann', beta: NaN }).length === 0);
+
+  // --- Vùng đo rỗng phải báo lỗi chứ không trả số bừa bãi
+  let emptyErr = false;
+  try { const h = FIRDesign.design({ ...P, N: 3, fc: 200, type: 'LPF', window: 'hamming' }); FIRResponse.analyze(h, 'LPF', { ...P, N: 3, fc: 200 }); } catch (e) { emptyErr = true; }
+  check('analyze báo lỗi khi vùng dải thông rỗng (N=3, fc=200)', emptyErr);
+
+  // --- Xuất file
+  const dsg = { type: 'BPF', window: 'kaiser', beta: 8.6, fs: 10000, N: 51, f1: 1000, f2: 3000,
+    h: FIRDesign.design({ ...P, type: 'BPF', window: 'kaiser' }) };
+  const js = JSON.parse(FIRExport.toJSON(dsg));
+  check('JSON đọc lại được, 51 hệ số khớp từng giá trị', js.coefficients.length === 51 && js.coefficients.every((v, i) => v === dsg.h[i]));
+  const hd = FIRExport.toCHeader(dsg);
+  check('C header có #define FIR_NUM_TAPS 51 và 51 hệ số',
+    /#define FIR_NUM_TAPS 51/.test(hd) && (hd.match(/\de[+-]\d+/g) || []).length === 51);
+
+  // --- Hiển thị
+  const trs = rows.map(([n, ok, d]) => '<tr><td>' + n + '</td><td class="' + (ok ? 'ok' : 'bad') + '">' + (ok ? 'ĐẠT' : 'LỖI') + '</td><td style="text-align:left">' + d + '</td></tr>').join('');
+  out.innerHTML = '<table><tr><th>Phép kiểm</th><th>Kết quả</th><th>Chi tiết</th></tr>' + trs + '</table>';
+  document.getElementById('summary').innerHTML =
+    '<p id="verdict" class="' + (fail ? 'bad' : 'ok') + '">' + pass + '/' + (pass + fail) + ' phép kiểm đạt' +
+    (fail ? ' — CÓ ' + fail + ' LỖI' : ' — TẤT CẢ ĐẠT') + '. Sai lệch lớn nhất so với bảng Python (15 tổ hợp): ' + maxErr.toExponential(2) + '</p>';
+  document.title = (fail ? 'FAIL ' : 'OK ') + pass + '/' + (pass + fail);
+})();
+</script>
+</body>
+</html>

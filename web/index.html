@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIR Window Designer</title>
+<meta name="description" content="Thiết kế bộ lọc FIR bằng phương pháp cửa sổ: LPF, HPF, BPF với 5 cửa sổ; vẽ h[n], đáp ứng biên độ và xuất C header / JSON.">
+<!-- Phông chữ từ Google Fonts; khi offline sẽ tự dùng phông hệ thống (đã khai báo dự phòng trong style.css) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <h1>FIR <span>Window</span> Designer</h1>
+      <p class="sub">Bộ lọc FIR bằng phương pháp cửa sổ · BTL Xử lý số tín hiệu</p>
+    </div>
+    <div class="scope" aria-hidden="true">
+      <svg id="scope" viewBox="0 0 360 72" preserveAspectRatio="none"></svg>
+    </div>
+    <button id="themeBtn" class="btn ghost" type="button" aria-label="Đổi giao diện sáng/tối">◐ Giao diện</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ===== Vùng nhập thông số ===== -->
+  <form id="paramForm" class="panel params" novalidate autocomplete="off" aria-label="Thông số thiết kế">
+    <div><span class="eyebrow">Đầu vào</span><h2>Thông số thiết kế</h2></div>
+
+    <fieldset class="seg-group">
+      <legend>Loại bộ lọc</legend>
+      <div class="seg" role="radiogroup" aria-label="Loại bộ lọc">
+        <label><input type="radio" name="type" value="LPF" checked><span>Thông thấp<small>LPF</small></span></label>
+        <label><input type="radio" name="type" value="HPF"><span>Thông cao<small>HPF</small></span></label>
+        <label><input type="radio" name="type" value="BPF"><span>Thông dải<small>BPF</small></span></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="seg-group">
+      <legend>Chế độ hiển thị</legend>
+      <div class="seg two" role="radiogroup" aria-label="Chế độ hiển thị">
+        <label><input type="radio" name="mode" value="single" checked><span>Một cửa sổ</span></label>
+        <label><input type="radio" name="mode" value="compare"><span>So sánh 5 cửa sổ</span></label>
+      </div>
+    </fieldset>
+
+    <div class="field" data-field="window">
+      <label for="window">Cửa sổ <span class="hint" id="windowHint">(dùng cho đồ thị đơn và xuất file)</span></label>
+      <select id="window" name="window">
+        <option value="rectangular">Rectangular</option>
+        <option value="hamming" selected>Hamming</option>
+        <option value="hann">Hann (Hanning)</option>
+        <option value="blackman">Blackman</option>
+        <option value="kaiser">Kaiser</option>
+      </select>
+      <p class="field-err" role="alert"></p>
+    </div>
+
+    <div class="field" data-field="beta" id="betaField">
+      <label for="beta">Tham số β của Kaiser</label>
+      <input id="beta" name="beta" type="text" inputmode="decimal" value="8.6">
+      <p class="note">β ≥ 0. β = 0 trùng cửa sổ chữ nhật; β càng lớn thì búp phụ càng thấp nhưng dải quá độ càng rộng.</p>
+      <p class="field-err" role="alert"></p>
+    </div>
+
+    <div class="grid2">
+      <div class="field" data-field="fs">
+        <label for="fs">Tần số lấy mẫu f<sub>s</sub> (Hz)</label>
+        <input id="fs" name="fs" type="text" inputmode="decimal" value="10000">
+        <p class="field-err" role="alert"></p>
+      </div>
+      <div class="field" data-field="N">
+        <label for="N">Số hệ số N <span class="hint">(lẻ, ≥ 3)</span></label>
+        <input id="N" name="N" type="text" inputmode="numeric" value="51">
+        <p class="field-err" role="alert"></p>
+      </div>
+    </div>
+
+    <div class="grid2" id="singleCut">
+      <div class="field" data-field="fc">
+        <label for="fc">Tần số cắt f<sub>c</sub> (Hz)</label>
+        <input id="fc" name="fc" type="text" inputmode="decimal" value="2000">
+        <p class="field-err" role="alert"></p>
+      </div>
+    </div>
+    <div class="grid2" id="doubleCut" hidden>
+      <div class="field" data-field="f1">
+        <label for="f1">Tần số cắt dưới f<sub>1</sub> (Hz)</label>
+        <input id="f1" name="f1" type="text" inputmode="decimal" value="1000">
+        <p class="field-err" role="alert"></p>
+      </div>
+      <div class="field" data-field="f2">
+        <label for="f2">Tần số cắt trên f<sub>2</sub> (Hz)</label>
+        <input id="f2" name="f2" type="text" inputmode="decimal" value="3000">
+        <p class="field-err" role="alert"></p>
+      </div>
+    </div>
+
+    <fieldset class="crit">
+      <legend>Chỉ tiêu đánh giá</legend>
+      <div class="field" data-field="rp">
+        <label for="rp">Độ gợn dải thông R<sub>p</sub> ≤ (dB)</label>
+        <input id="rp" name="rp" type="text" inputmode="decimal" value="1">
+        <p class="field-err" role="alert"></p>
+      </div>
+      <div class="field" data-field="as">
+        <label for="as">Suy giảm dải chắn A<sub>s</sub> ≥ (dB)</label>
+        <input id="as" name="as" type="text" inputmode="decimal" value="40">
+        <p class="field-err" role="alert"></p>
+      </div>
+      <div class="field" data-field="tw">
+        <label for="tw">Độ rộng dải quá độ Δf ≤ (Hz)</label>
+        <input id="tw" name="tw" type="text" inputmode="decimal" value="3000">
+        <p class="field-err" role="alert"></p>
+      </div>
+      <p class="note">Dải quá độ đo giữa mức −1 dB và −40 dB. Vùng đo gợn/suy giảm bỏ qua đoạn bảo vệ 2·f<sub>s</sub>/N quanh tần số cắt (xem “Tiêu chí đo”).</p>
+    </fieldset>
+
+    <div class="btn-row">
+      <button type="button" id="presetBtn" class="btn">Cấu hình mẫu của nhóm</button>
+      <button type="button" id="resetBtn" class="btn ghost">Đặt lại</button>
+    </div>
+  </form>
+
+  <!-- ===== Vùng kết quả ===== -->
+  <section class="results" aria-live="polite" aria-label="Kết quả">
+    <div id="errorBox" class="alert" role="alert" hidden></div>
+
+    <div id="verdict" class="verdict" hidden></div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div><span class="eyebrow">Phép đo</span><h2 id="metricsTitle">Bảng thông số đo được</h2></div>
+        <div class="export">
+          <button type="button" id="expH" class="btn primary" disabled>⬇ Xuất C header (.h)</button>
+          <button type="button" id="expJson" class="btn primary" disabled>⬇ Xuất JSON</button>
+        </div>
+      </div>
+      <p id="exportMsg" class="table-note" role="status" hidden></p>
+      <div id="metrics" class="table-wrap"></div>
+    </div>
+
+    <div class="panel">
+      <span class="eyebrow">Miền thời gian</span>
+      <h2>Hệ số h[n]</h2>
+      <div id="chartH"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div><span class="eyebrow">Miền tần số</span><h2>Đáp ứng biên độ theo tần số</h2></div>
+        <div class="ctrl">
+          <div class="seg mini" role="radiogroup" aria-label="Thang trục tung">
+            <label><input type="radio" name="yscale" value="db" checked><span>dB</span></label>
+            <label><input type="radio" name="yscale" value="lin"><span>Tuyến tính</span></label>
+          </div>
+          <label class="inline" id="floorWrap">Sàn
+            <select id="floor" aria-label="Giá trị thấp nhất của trục dB">
+              <option value="-60">−60 dB</option>
+              <option value="-80">−80 dB</option>
+              <option value="-100" selected>−100 dB</option>
+              <option value="-120">−120 dB</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="chartMag"></div>
+    </div>
+
+    <details class="panel help">
+      <summary>Tiêu chí đo &amp; quy ước chuẩn hóa</summary>
+      <ul>
+        <li><b>Lưới tần số:</b> 16384 điểm trong [0, f<sub>s</sub>/2), giống <code>scipy.signal.freqz</code>.</li>
+        <li><b>Độ gợn dải thông</b> R<sub>p</sub> = max(dB) − min(dB) trong dải thông.</li>
+        <li><b>Suy giảm dải chắn</b> A<sub>s</sub> = −max(dB) trong dải chắn.</li>
+        <li><b>Dải quá độ</b> Δf = khoảng giữa tần số cuối cùng còn ≥ −1 dB và tần số đầu tiên ≤ −40 dB; với BPF cộng hai sườn.</li>
+        <li><b>Vùng đo:</b> bỏ đoạn bảo vệ 2·f<sub>s</sub>/N hai bên tần số cắt (BPF: tối đa 25% bề rộng f<sub>2</sub>−f<sub>1</sub>).</li>
+        <li><b>Đạt</b> khi đồng thời thỏa cả ba chỉ tiêu R<sub>p</sub>, A<sub>s</sub>, Δf.</li>
+        <li><b>Chuẩn hóa hệ số:</b> LPF — độ lợi tại DC = 1; HPF — độ lợi tại Nyquist = 1; BPF — độ lợi tại f<sub>0</sub> = (f<sub>1</sub>+f<sub>2</sub>)/2 bằng 1.</li>
+        <li>So sánh cửa sổ luôn dùng cùng N, f<sub>s</sub>, tần số cắt; chỉ đổi cửa sổ.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<footer class="foot">BTL Xử lý số tín hiệu · Thiết kế FIR bằng phương pháp cửa sổ · Mọi tính toán chạy ngay trong trình duyệt của bạn.</footer>
+
+<!-- Module tính toán (KTV1, KTV3, KTV4) — giao diện chỉ gọi, không tự tính lại FIR -->
+<script src="windows.js"></script>
+<script src="fir.js"></script>
+<script src="response.js"></script>
+<script src="export.js"></script>
+<!-- Mã vẽ đồ thị + logic giao diện (KTV2) -->
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
